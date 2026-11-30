@@ -829,6 +829,7 @@ static void edit_selected(GtkMenuItem *menu_item, gpointer user_data)
     /* Run the dialog */
     gtk_widget_show_all(dialog);
 		rslt=gtk_dialog_run((GtkDialog*)dialog);
+		ignore_clipboard=0; /**so a deletion can put the next entry on the clipboard  */
 		
     if ( GTK_RESPONSE_ACCEPT == rslt) {
 			GtkTextIter start, end;
@@ -854,6 +855,8 @@ static void edit_selected(GtkMenuItem *menu_item, gpointer user_data)
 				}
 					
 	      history_list = g_list_delete_link(history_list, element);
+				if (get_pref_int32("save_history"))
+					save_history();
 				if(NULL != ntext)/**set clipboards to next entry FIXME: Need logic here as to which clip(s) to update.  */
 	      	update_clipboards(ntext, H_MODE_LIST);
 			}else {/**Text is not blank  */
@@ -893,7 +896,6 @@ finish:
 			if(NULL != new_clipboard_text)
 				g_free(new_clipboard_text);	
     }
-		ignore_clipboard=0;
     gtk_widget_destroy(dialog);
     g_free(current_clipboard_text);
   }
