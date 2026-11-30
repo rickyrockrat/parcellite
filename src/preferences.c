@@ -460,6 +460,9 @@ void bind_itemkey(char *name, void (fhk)(char *, gpointer) )
 		if(dbg)g_printf("pref2:null found for %s\n",name);
 		return;
 	}
+	/**don't reserve the persistent history key while it has nothing to show  */
+	if(phistory_hotkey == fhk && !(get_pref_int32("persistent_history") && get_pref_int32("persistent_separate")))
+		return;
 	if(NULL != p->cval && 0 != p->cval)
 		keybinder_bind(p->cval, fhk, NULL);
 }
