@@ -2335,18 +2335,16 @@ static void parcellite_init()
   show_icon=!get_pref_int32("no_icon");
   /* Read history */
   if (get_pref_int32("save_history")){
-		gchar *x;
 		/*g_printf("Calling read_hist\n"); */
 		read_history();
 		if(NULL != history_list){
 			struct history_item *c;
 			c=(struct history_item *)(history_list->data);	
-			if(NULL == (x=is_clipboard_empty(primary)))
+			/**like recovery, leave images and other non-text content alone  */
+			if(!content_exists(primary))
 				update_clipboard(primary,c->text,H_MODE_LIST);
-			else g_free (x);
-			if(NULL == (x=is_clipboard_empty(clipboard)))
+			if(!content_exists(clipboard))
 				update_clipboard(clipboard,c->text,H_MODE_LIST);
-			else g_free(x);
 		}
 	}
 	
