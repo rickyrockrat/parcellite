@@ -392,7 +392,8 @@ gchar *update_clipboard(GtkClipboard *clip,gchar *intext,  gint mode)
 	/**check that our clipboards are valid and user wants to use them  */
 	if((clip != primary && clip != clipboard) ||
 		(clip == primary && !use_primary) ||
-		(clip == clipboard && !use_copy))
+		(clip == clipboard && !use_copy) ||
+		((H_MODE_CHECK == mode || H_MODE_NEW == mode) && !(cmd_mode & (clip == primary ? CMODE_PRI : CMODE_CLI))))/**stopped by command  */
 			return NULL;
 	
 	
@@ -627,7 +628,7 @@ void check_clipboards(gint mode)
 	
 	/*g_printf("pt=%s,ct=%s\n",ptext,ctext); */
   /* Synchronization */
-  if (synchronize)  {
+  if (synchronize && CMODE_ALL == (CMODE_ALL & cmd_mode))  {
   
 		if(NULL==ptext && NULL ==ctext)
 			goto done;
