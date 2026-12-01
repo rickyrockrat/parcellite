@@ -769,19 +769,14 @@ static void edit_selected(GtkMenuItem *menu_item, gpointer user_data)
 	    (gtk_grab_get_current() && !(h->wi.tmp1 & EDIT_MODE_RC_EDIT_SET)))
 		return;
 
-	GList *element = h->wi.index < 0 ? NULL : g_list_nth(history_list, h->wi.index);
-	struct history_item *item = element ? element->data : NULL;
-	guintptr target = (guintptr)item;
-	gchar *original = item ? g_strdup(item->text) : NULL;
-	if (h->wi.index >= 0 && !item)
+	GtkWidget *target = h->wi.item ? h->wi.item : h->clip_item;
+	if (target && !history_menu_element(target))
 		return;
-
+	if (target)
+		g_object_ref(target);
 	ignore_clipboard = 1;
-	/* Close the menu before changing the list behind its rows. */
-	if (gtk_widget_get_mapped(h->menu))
-		gtk_menu_shell_cancel(GTK_MENU_SHELL(h->menu));
-	if (!target)
-		original = gtk_clipboard_wait_for_text(clipboard);
+	gchar *original = target ? g_object_get_data(G_OBJECT(target), "history-text")
+	                         : gtk_clipboard_wait_for_text(clipboard);
 	if (!original)
 		goto done;
 
@@ -830,23 +825,22 @@ static void edit_selected(GtkMenuItem *menu_item, gpointer user_data)
 	g_free(clip_text);
 	g_free(primary_text);
 
-	gchar *replacement = edited;
 	if (target) {
-		for (element = history_list; element; element = element->next) {
-			item = element->data;
-			if ((guintptr)item == target && strcmp(item->text, original) == 0)
-				break;
-		}
+		GList *element = history_menu_element(target);
 		if (!element)
 			goto free_edit;
 
+		struct history_item *item = element->data;
 		gint type = item->type, flags = item->flags;
 		history_list = g_list_delete_link(history_list, element);
 		g_free(item);
 		if (*edited) {
 			append_item(edited, HIST_DEL | HIST_CHECKDUP | HIST_KEEP_FLAGS, flags, type);
 		} else {
-			replacement = history_list ? ((struct history_item *)history_list->data)->text : "";
+			if (history_list) {
+				g_free(edited);
+				edited = g_strdup(((struct history_item *)history_list->data)->text);
+			}
 			if (get_pref_int32("save_history"))
 				save_history();
 		}
@@ -857,17 +851,20 @@ static void edit_selected(GtkMenuItem *menu_item, gpointer user_data)
 	ignore_clipboard = 0;
 	if (replace_clip) {
 		if (!target && !use_copy)
-			gtk_clipboard_set_text(clipboard, replacement, -1);
+			gtk_clipboard_set_text(clipboard, edited, -1);
 		else
-			update_clipboard(clipboard, replacement, H_MODE_RESTORE);
+			update_clipboard(clipboard, edited, H_MODE_RESTORE);
 	}
 	if (replace_primary)
-		update_clipboard(primary, replacement, H_MODE_RESTORE);
+		update_clipboard(primary, edited, H_MODE_RESTORE);
 
 free_edit:
 	g_free(edited);
 done:
-	g_free(original);
+	if (target)
+		g_object_unref(target);
+	else
+		g_free(original);
 	ignore_clipboard = 0;
 }
 
@@ -982,7 +979,6 @@ void  history_item_right_click (struct history_info *h, GdkEventKey *e)
     if (!element)
         return;
     c = element->data;
-    h->wi.index = g_list_position(history_list, element);
 
 	if(get_pref_int32("persistent_history")) {
 		menu = gtk_menu_new(); 
@@ -1843,8 +1839,7 @@ static gboolean show_history_menu(gpointer data)
 		return FALSE;
 	h.histno=GPOINTER_TO_INT(data);/**persistent or normal history  */
 	h.change_flag=0;
-	h.element_text=NULL;
-	h.wi.index=-1;
+	h.wi.item=NULL;
   /**init our keystroke function  */
 	key_release_cb(NULL,NULL,NULL);
 	GList *element, *persistent=NULL;
@@ -1881,22 +1876,16 @@ static gboolean show_history_menu(gpointer data)
 		gint32 ellipsize = get_pref_int32("ellipsize");
 		gint32 persistent_history=get_pref_int32("persistent_history");
 		gint32 nonprint_disp=get_pref_int32("nonprint_disp");
-    gint element_number = 0;
     gchar* primary_temp = gtk_clipboard_wait_for_text(primary);
     gchar* clipboard_temp = gtk_clipboard_wait_for_text(clipboard);
-    /* Reverse history if enabled */
-    if (0 && get_pref_int32("reverse_history")) {
-      /*history_list = g_list_reverse(history_list); */
-      element_number = g_list_length(history_list) - 1;
-    }
     /* Go through each element and adding each */
     for (element = history_list; element != NULL; element = element->next) {
 			struct history_item *c=(struct history_item *)(element->data);
 			gchar* hist_text=c->text;
 			if(!(HIST_DISPLAY_PERSISTENT&h.histno) && (c->flags & CLIP_TYPE_PERSISTENT))
-				goto next_loop;
+				continue;
 			else if( !(HIST_DISPLAY_NORMAL&h.histno) && !(c->flags & CLIP_TYPE_PERSISTENT))
-				goto next_loop;
+				continue;
       GString* string = g_string_new(hist_text);
 			if(nonprint_disp)
 				string=convert_string(string);
@@ -1970,8 +1959,6 @@ static gboolean show_history_menu(gpointer data)
         gtk_label_set_markup((GtkLabel*)item_label, bold_text);
         g_free(bold_text);
         h.clip_item=menu_item;
-				h.element_text=hist_text;
-			  h.wi.index=element_number;
       }
       else if ((primary_temp) && (p_strcmp(hist_text, primary_temp) == 0))
       {
@@ -1980,8 +1967,6 @@ static gboolean show_history_menu(gpointer data)
         gtk_label_set_markup((GtkLabel*)item_label, italic_text);
         g_free(italic_text);
         h.clip_item=menu_item;
-			  h.element_text=hist_text;
-			  h.wi.index=element_number;
       }
 			if(persistent_history && c->flags &CLIP_TYPE_PERSISTENT){
 				persistent = g_list_prepend(persistent, menu_item);
@@ -1995,11 +1980,6 @@ static gboolean show_history_menu(gpointer data)
       
       /* Prepare for next item */
       g_string_free(string, TRUE);
-next_loop:
-      /** if (get_pref_int32("reverse_history"))
-        element_number--;
-      else*/
-        element_number++;
     }	/**end of for loop for each history item  */
     /* Cleanup */
     g_free(primary_temp);

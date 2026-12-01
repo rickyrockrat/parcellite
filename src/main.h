@@ -39,14 +39,12 @@ struct widget_info{
 	GtkWidget *menu; /**top level history list window  */
 	GtkWidget *item; /**item we are looking at  */
 	 GdkEventKey *event; /**event info where we filled this struct  */
-	gint index;      /**index into the array  */
 	gint tmp1;			 /**gp vars  */
 	gint tmp2;
 };
 struct history_info{
   GtkWidget *menu;			/**top level history menu  */
   GtkWidget *clip_item; /**currently selected history item (represents clipboard)  */
-	gchar *element_text;	/**texts of selected history clipboard item  */
   GtkWidget *title_item;
 	GList *delete_list; /**referenced history menu items marked for deletion */
 	struct widget_info wi;  /**temp  for usage in popups  */
