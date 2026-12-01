@@ -360,6 +360,8 @@ gchar *update_clipboard(GtkClipboard *clip,gchar *intext,  gint mode)
 	static gchar *ptext=NULL;
 	static gchar *ctext=NULL;
 	static gchar *last=NULL; /**last text change, for either clipboard  */
+	static guint reads[2];
+	guint read;
 	int mod;
 	gchar **existing, *changed=NULL;
 	gchar *processed;
@@ -421,7 +423,13 @@ gchar *update_clipboard(GtkClipboard *clip,gchar *intext,  gint mode)
 		goto done;
 	}
 	/**check for lost contents and restore if lost */
+	read=++reads[clip==primary];
 	changed=is_clipboard_empty(clip);
+	/* GTK dispatches other clipboard reads while waiting for the owner. */
+	if(read != reads[clip==primary]){
+		g_free(changed);
+		goto checked;
+	}
 	if(NULL != changed){
 		if(0 == validate_utf8_text(changed,strlen(changed)))
 			goto done;
@@ -431,7 +439,7 @@ gchar *update_clipboard(GtkClipboard *clip,gchar *intext,  gint mode)
 		if(NULL != *existing && 1 == restore_empty) {
 			DTRACE(g_fprintf(stderr,"%sclp empty, ",clip==clipboard?"CLI":"PRI"));
 			/* Only recover lost contents if there isn't any other type of content in the clipboard */
-			if (!content_exists(clip)) {
+			if (!content_exists(clip) && read == reads[clip==primary]) {
 				DTRACE(g_fprintf(stderr,"set to '%s'\n",*existing));  
 				_update_clipboard(clip, *existing,NULL,1,mode|H_MODE_EMPTY_MASK);
 	    	/*gtk_clipboard_set_text(clip, *existing, -1); */
@@ -480,6 +488,7 @@ gchar *update_clipboard(GtkClipboard *clip,gchar *intext,  gint mode)
 		g_free(changed);
 		changed=NULL;
 	}
+checked:
 	if( H_MODE_CHECK==mode ){
 		goto done;
 	}
