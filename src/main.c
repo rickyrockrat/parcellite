@@ -547,6 +547,7 @@ static void clear_all ( gpointer user_data);
 ****************************************************************************/
 void do_command(gchar *buf, gint len)
 {
+	gint stopped = cmd_mode;
 	/**clean whitepsace  */
 	gchar *p, *news=strdup(buf); 
 	p=g_strchomp(news);
@@ -595,6 +596,14 @@ void do_command(gchar *buf, gint len)
 		goto end;
 	}
 end:
+	stopped &= ~cmd_mode;
+	/* A stop command can run while an owner-change read waits in GTK. */
+	if (stopped & CMODE_PRI)
+		++clipboard_revision[TRUE];
+	if (stopped & CMODE_CLI) {
+		++clipboard_revision[FALSE];
+		copy_pending_sync = FALSE;
+	}
 	free(news);
 }
 
