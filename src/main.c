@@ -436,7 +436,6 @@ gchar *update_clipboard(GtkClipboard *clip,gchar *intext,  gint mode)
 				DTRACE(g_fprintf(stderr,"set to '%s'\n",*existing));  
 				_update_clipboard(clip, *existing,NULL,1,mode|H_MODE_EMPTY_MASK);
 	    	/*gtk_clipboard_set_text(clip, *existing, -1); */
-				last=*existing;
 			}	else
 				DTRACE(g_fprintf(stderr,"Left Null\n"));  
 			return *existing;
