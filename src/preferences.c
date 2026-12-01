@@ -453,6 +453,12 @@ void unbind_itemkey(char *name, void *fhk )
 \n\b Arguments:
 \n\b Returns:
 ****************************************************************************/
+static gboolean key_is_active(void (fhk)(char *, gpointer))
+{
+	return fhk != phistory_hotkey ||
+		(get_pref_int32("persistent_history") && get_pref_int32("persistent_separate"));
+}
+
 void bind_itemkey(char *name, void (fhk)(char *, gpointer) )
 {
 	struct pref_item *p=get_pref(name);
@@ -460,10 +466,7 @@ void bind_itemkey(char *name, void (fhk)(char *, gpointer) )
 		if(dbg)g_printf("pref2:null found for %s\n",name);
 		return;
 	}
-	/**don't reserve the persistent history key while it has nothing to show  */
-	if(phistory_hotkey == fhk && !(get_pref_int32("persistent_history") && get_pref_int32("persistent_separate")))
-		return;
-	if(NULL != p->cval && 0 != p->cval)
+	if(key_is_active(fhk) && p->cval != NULL && p->cval[0] != '\0')
 		keybinder_bind(p->cval, fhk, NULL);
 }
 
@@ -498,7 +501,8 @@ void set_keys_from_prefs( void )
 	for (i=0;NULL != keylist[i].name; ++i){
 		/**NOTE: do not set up default keys here! User may WANT them null */
 			/** call egg_accelerator_parse_virtual to validate? */
-		set_key_entry(keylist[i].name,get_pref_string(keylist[i].name));
+		set_key_entry(keylist[i].name,key_is_active(keylist[i].keyfunc) ?
+			get_pref_string(keylist[i].name) : "");
 		/*g_fprintf(stderr,"key '%s' val '%s'\n",keylist[i].name, keylist[i].keyval); */
 	}	
 	/**now go through and make sure we have no duplicates */
