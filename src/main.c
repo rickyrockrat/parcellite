@@ -96,6 +96,7 @@ GtkWidget *hmenu;
 /**see parcellite.h for DEBUG defines  */
 static GtkClipboard* primary;
 static GtkClipboard* clipboard;
+static gchar *primary_text, *clipboard_text;
 struct p_fifo *fifo;
 #ifdef HAVE_APPINDICATOR
 static AppIndicator *indicator=NULL;
@@ -359,8 +360,6 @@ int do_we_set_clipboard(GtkClipboard *clip,gchar *intext,gchar **processed, int 
 gchar *update_clipboard(GtkClipboard *clip,gchar *intext,  gint mode)
 {
 	/**current/last item in clipboard  */
-	static gchar *ptext=NULL;
-	static gchar *ctext=NULL;
 	static gchar *last=NULL; /**last text change, for either clipboard  */
 	int mod;
 	gchar **existing, *changed=NULL;
@@ -374,10 +373,10 @@ gchar *update_clipboard(GtkClipboard *clip,gchar *intext,  gint mode)
 		return last;
 	if(clip==primary){
 /*		clipname="PRI "; */
-		existing=&ptext;
+		existing=&primary_text;
 	}	else{
 /*		clipname="CLI "; */
-		existing=&ctext;
+		existing=&clipboard_text;
 	}
 	
 	/** if(H_MODE_CHECK!=mode )	 */
@@ -762,6 +761,16 @@ static void edit_actions_selected(GtkButton *button, gpointer user_data)
 \n\b Arguments:
 \n\b Returns:
 ****************************************************************************/
+static gboolean edit_matches_selection(GtkClipboard *clip, const gchar *original)
+{
+	gchar *text = gtk_clipboard_wait_for_text(clip);
+	gboolean matches = p_strcmp(text, original) == 0;
+	if (!text && restore_empty && !content_exists(clip))
+		matches = p_strcmp(clip == primary ? primary_text : clipboard_text, original) == 0;
+	g_free(text);
+	return matches;
+}
+
 static void edit_selected(GtkMenuItem *menu_item, gpointer user_data)
 {
 	struct history_info *h = user_data;
@@ -818,12 +827,8 @@ static void edit_selected(GtkMenuItem *menu_item, gpointer user_data)
 		goto free_edit;
 
 	/* These waits can dispatch Clear or other events. Resolve the row afterward. */
-	gchar *primary_text = use_primary ? gtk_clipboard_wait_for_text(primary) : NULL;
-	gchar *clip_text = (use_copy || !target) ? gtk_clipboard_wait_for_text(clipboard) : NULL;
-	gboolean replace_clip = p_strcmp(clip_text, original) == 0;
-	gboolean replace_primary = p_strcmp(primary_text, original) == 0;
-	g_free(clip_text);
-	g_free(primary_text);
+	gboolean replace_primary = use_primary && edit_matches_selection(primary, original);
+	gboolean replace_clip = (use_copy || !target) && edit_matches_selection(clipboard, original);
 
 	if (target) {
 		GList *element = history_menu_element(target);
