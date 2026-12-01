@@ -262,9 +262,9 @@ gchar *_update_clipboard (GtkClipboard *clip, gchar *n, gchar **old, int set, in
 			gtk_clipboard_set_text(clip, n, -1);
 		}
 		if(NULL != old ){
-			if( NULL != *old)
-		  	g_free(*old);
-			*old=g_strdup(n);
+			gchar *copy = g_strdup(n);
+			g_free(*old);
+			*old=copy;
 			return *old;
 		}	
 	}else if( NULL != old){
