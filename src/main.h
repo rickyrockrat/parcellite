@@ -43,19 +43,12 @@ struct widget_info{
 	gint tmp1;			 /**gp vars  */
 	gint tmp2;
 };
-/**keeps track of each menu item and the element it's created from.  */
-struct s_item_info {
-	GtkWidget *item;
-	GList *element;
-};
-
 struct history_info{
   GtkWidget *menu;			/**top level history menu  */
   GtkWidget *clip_item; /**currently selected history item (represents clipboard)  */
 	gchar *element_text;	/**texts of selected history clipboard item  */
   GtkWidget *title_item;
-	GList *delete_list; /**struct s_item_info - for the delete list  */
-	GList *persist_list; /**struct s_item_info - for the persistent list  */
+	GList *delete_list; /**referenced history menu items marked for deletion */
 	struct widget_info wi;  /**temp  for usage in popups  */
 	gint histno;           /**which history?  HIST_DISPLAY_NORMAL/HIST_DISPLAY_PERSISTENT*/
 	gint change_flag;	/**bit wise flags for history state  */

@@ -146,168 +146,60 @@ void set_strikethrough(GtkLabel *label, gboolean mode)
 		gtk_label_set_attributes (label, attrs);
 	}
 }
-/***************************************************************************/
-/** Find the item in the delete list.
-\n\b Arguments:
-\n\b Returns:
-****************************************************************************/
-GList *find_h_item(GList *list,GtkWidget *w, GList *e)
+/* Resolve the record in the current list. A copy can replace its GList link. */
+GList *history_menu_element(GtkWidget *item)
 {
-	GList *i;
-	for ( i=list; NULL != i; i=i->next){
-		struct s_item_info *it=(struct s_item_info *)i->data;
-		if( (NULL == w || it->item ==w) && it->element==e){/**found it  */
-			  /*printf("Found %p\n",i);	fflush(NULL); */
-			return i;
-		}
-	}
-	return NULL;
+    gpointer record = g_object_get_data(G_OBJECT(item), "history-record");
+    const gchar *text = g_object_get_data(G_OBJECT(item), "history-text");
+    GList *element = record ? g_list_find(history_list, record) : NULL;
+
+    if (element && g_strcmp0(((struct history_item *)element->data)->text, text) == 0)
+        return element;
+    return NULL;
 }
 
-/***************************************************************************/
-/** Add an item to the history delete list.
-\n\b Arguments:
-\n\b Returns:
-****************************************************************************/
-void add_h_item(struct history_info *h, GtkWidget *w, GList* element, gint which)
-{
-	GList *ele;
-	GList *op=NULL;
-	switch(which){
-		case OPERATE_DELETE:
-			op=h->delete_list;
-			break;
-		case OPERATE_PERSIST:
-			op=h->persist_list;
-			break;
-		default:
-			g_fprintf(stderr,"Invalid list '%d'\n",which);
-			return;
-	}
-	struct s_item_info *i;
-	if(NULL == (ele=find_h_item(op,w,element) ) ){
-		if(NULL != (i=g_malloc(sizeof(struct s_item_info)) ) ){
-			i->item=w;
-			i->element=element;
-			switch(which){
-				case OPERATE_DELETE:
-					h->delete_list=g_list_prepend(op,(gpointer)i);
-					break;
-				case OPERATE_PERSIST:
-					h->persist_list=g_list_prepend(op,(gpointer)i);
-					break;
-			}
-			
-			/*g_printf("Added w %p e %p %p\n",w,element,h->delete_list);	fflush(NULL); */
-		}/*else g_fprintf(stderr,"%s: NULL allocating element for delete list!\n",__func__);	 */
-	}/*else g_printf("found element??\n"); */
-}
-
-/***************************************************************************/
-/** Delete an item from the history delete list.
-h->delete_list is a GList. The data points to a struct s_item_info, which
-contains a widget and an element - these latter two are part of the history 
-menu, so we just need to de-allocate the delete_list structure, and delete it 
-from the list.
-\n\b Arguments:
-\n\b Returns:
-****************************************************************************/
-void rm_h_item(struct history_info *h, GtkWidget *w, GList* element, gint which)
-{
-	GList *i;
-	GList *op;
-	switch(which){
-		case OPERATE_DELETE:
-			op=h->delete_list;
-			break;
-		case OPERATE_PERSIST:
-			op=h->persist_list;
-			break;
-	}
-	if(NULL != (i=find_h_item(op,w,element) ) ){
-		/*printf("Freeing %p\n",i->data); */
-		g_free(i->data);
-		i->data=NULL;
-		/*fflush(NULL); */
-	  switch(which){
-			case OPERATE_DELETE:
-				h->delete_list=g_list_delete_link(op,i);
-				break;
-			case OPERATE_PERSIST:
-				h->persist_list=g_list_delete_link(op,i);
-				break;
-		}
-		/** printf("Removed %p\n",i);	fflush(NULL);*/
-	}
-		
-}
-
-
-/***************************************************************************/
-/** .
-\n\b Arguments:
-\n\b Returns:
-****************************************************************************/
 void remove_deleted_items(struct history_info *h)
 {
-	if(NULL != h && NULL != h->delete_list){/**have a list of items to delete.  */
-		GList *i;
-		g_mutex_lock(&hist_lock);
-		/*g_print("Deleting items\n"); */
-		for (i=h->delete_list; NULL != i; i=i->next){
-			struct s_item_info *it=(struct s_item_info *)i->data;
-			/*printf("Free %p.. '%s' ",it->element->data,(char *)(it->((struct history_item *(element->data))->text))); */
-			g_free(it->element->data);
-			it->element->data=NULL;
-			history_list = g_list_delete_link(history_list, it->element);
-			/** printf("Free %p\n",it);
-			fflush(NULL);*/
-			g_free(it);
-		}
-		h->delete_list=NULL;
-		g_mutex_unlock(&hist_lock);
-		if (get_pref_int32("save_history"))
-		  save_history();
-	}	
-}
-/***************************************************************************/
-/** Handle marking for history window. Also manages adding/removing from 
-the delete list, which gets called when the history window closes.
-\n\b Arguments:
-\n\b Returns:
-****************************************************************************/
-void handle_marking(struct history_info *h, GtkWidget *w, gint index, gint which)
-{
-  GtkLabel *l=(GtkLabel *)(gtk_bin_get_child((GtkBin*)w)) ;
-	GList* element = g_list_nth(history_list, index);
-	if(OPERATE_DELETE == which){
-		if(is_strikethrough(l)){ /**un-highlight  */
-			set_strikethrough(l,FALSE);
-			rm_h_item(h,w,element,OPERATE_DELETE);
-		}
-		else {
-			/*g_printf("marking %p ",element); */
-			set_strikethrough(l,TRUE);
-			add_h_item(h,w,element,OPERATE_DELETE);
-		}
-	}else if(OPERATE_PERSIST == which){
-		struct history_item *c=(struct history_item *)(element->data);
-		if(NULL !=c){
-			if(c->flags & CLIP_TYPE_PERSISTENT)
-				c->flags&=~(CLIP_TYPE_PERSISTENT);
-			else
-				c->flags|=CLIP_TYPE_PERSISTENT;
-			h->change_flag|=CLIP_TYPE_PERSISTENT;
-			}
-		if(is_underline(l)){ /**un-highlight  */
-			set_underline(l,FALSE);
-			rm_h_item(h,w,element,OPERATE_PERSIST);
-		}
-		else {
-			set_underline(l,TRUE);
-			add_h_item(h,w,element,OPERATE_PERSIST);
-		}
-	}
-	
+    GList *i;
+    if (!h || !h->delete_list)
+        return;
+
+    g_mutex_lock(&hist_lock);
+    for (i = h->delete_list; i; i = i->next) {
+        GList *element = history_menu_element(i->data);
+        if (element) {
+            g_free(element->data);
+            history_list = g_list_delete_link(history_list, element);
+        }
+    }
+    g_mutex_unlock(&hist_lock);
+    g_list_free_full(h->delete_list, g_object_unref);
+    h->delete_list = NULL;
+    if (get_pref_int32("save_history"))
+        save_history();
 }
 
+void handle_marking(struct history_info *h, GtkWidget *item, gint which)
+{
+    GList *element = history_menu_element(item);
+    GtkLabel *label;
+
+    if (!element)
+        return;
+    label = GTK_LABEL(gtk_bin_get_child(GTK_BIN(item)));
+    if (which == OPERATE_DELETE) {
+        GList *marked = g_list_find(h->delete_list, item);
+        set_strikethrough(label, marked == NULL);
+        if (marked) {
+            h->delete_list = g_list_delete_link(h->delete_list, marked);
+            g_object_unref(item);
+        } else {
+            h->delete_list = g_list_prepend(h->delete_list, g_object_ref(item));
+        }
+    } else if (which == OPERATE_PERSIST) {
+        struct history_item *record = element->data;
+        record->flags ^= CLIP_TYPE_PERSISTENT;
+        h->change_flag |= CLIP_TYPE_PERSISTENT;
+        set_underline(label, !is_underline(label));
+    }
+}

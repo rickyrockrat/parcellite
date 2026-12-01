@@ -65,6 +65,7 @@ g_signal_connect(clipboard, "owner-change",  G_CALLBACK(handle_owner_change), NU
 #include "parcellite.h"
 
 #include <ctype.h>
+#include <gdk/gdkkeysyms.h>
 #include <pthread.h>
 #include <libgen.h>
 
@@ -932,21 +933,13 @@ gboolean  handle_history_item_right_click (int i, gpointer data)
 {
   /* we passed the view as userdata when we connected the signal */
 	struct history_info *h=(struct history_info*)data;
-	struct history_item *c=NULL;
-	if(NULL !=h ){
-		GList* element = g_list_nth(history_list, h->wi.index);
-		if(NULL !=element){
-			c=(struct history_item *)(element->data);
-			/*g_printf("%s ",c->text); */
-		}
-	}
 	switch(i){
 		case HIST_MOVE_TO_CANCEL:
 /*			g_print("canceled\n"); */
 			break;
 		case HIST_MOVE_TO_OK:
 /*			g_printf("Move to"); */
-			handle_marking(h,h->wi.item,h->wi.index,OPERATE_PERSIST);
+			handle_marking(h,h->wi.item,OPERATE_PERSIST);
 			break;
 	}
 	/*gtk_widget_grab_focus(h->menu); */
@@ -978,24 +971,19 @@ void  destroy_right_click_history_cb(GtkWidget *attach_widget, GtkMenu *menu)
 \n\b Returns:
 if (event->type == GDK_BUTTON_PRESS  &&  event->button == 3)
 	view_popup_menu(treeview, event, userdata);
-	h->wi.index contains the element of the item clicked on.
+	h->wi.item is the row that opened the menu.
 ****************************************************************************/
-void  history_item_right_click (struct history_info *h, GdkEventKey *e, gint index)
+void  history_item_right_click (struct history_info *h, GdkEventKey *e)
 {
   GtkWidget *menu, *menuitem;
   
-	struct history_item *c=NULL;
-	if(NULL !=h ){
-		GList* element = g_list_nth(history_list, h->wi.index);
-		if(NULL !=element){
-			c=(struct history_item *)(element->data);
-			/*g_printf("%s ",c->text); */
-		}
-	} else{
-		g_fprintf(stderr,"h-i-r-c: h is NULL");
-		return;
-	}
-	
+    GList *element = history_menu_element(h->wi.item);
+    struct history_item *c;
+    if (!element)
+        return;
+    c = element->data;
+    h->wi.index = g_list_position(history_list, element);
+
 	if(get_pref_int32("persistent_history")) {
 		menu = gtk_menu_new(); 
 		gtk_menu_attach_to_widget((GtkMenu *)h->menu,menu,destroy_right_click_history_cb); /**fix  */
@@ -1607,7 +1595,7 @@ static gchar **get_environment( char *txt )
 \n\b Arguments:
 \n\b Returns:
 ****************************************************************************/
-void set_clipboard_text(struct history_info *h, GList *element)
+void set_clipboard_text(struct history_info *h, GtkWidget *item)
 {
 	int auto_whatever=0;
 	gchar *action=NULL;
@@ -1615,7 +1603,8 @@ void set_clipboard_text(struct history_info *h, GList *element)
 	gchar *cmd=NULL;
 	gchar **env=NULL;
 	
-	if(NULL == find_h_item(h->delete_list,NULL,element)){	/**not in our delete list  */
+	GList *element = history_menu_element(item);
+	if (element && !g_list_find(h->delete_list, item)) {
 		/**make a copy of txt, because it gets freed and re-allocated.  */
 		txt=p_strdup(((struct history_item *)(element->data))->text);
 		DTRACE(g_fprintf(stderr,"set_clip_text %s\n",txt));  
@@ -1691,22 +1680,12 @@ done:
 
 /***************************************************************************/
 /** This handles the events for each item in the history menu.
-\n\b Arguments:	 user is element number
+\n\b Arguments:	 user is the history menu state
 \n\b Returns:
 ****************************************************************************/
 static gboolean my_item_event (GtkWidget *w,GdkEventKey *e, gpointer user)
 {
-	static struct history_info *h=NULL;
-	GtkWidget *menu=NULL;
-	
-	if(NULL==w && NULL==e){
-		h=(struct history_info *)user;
-	  /*g_print("my_item_event: Set menu to %p\n",h); */
-		return FALSE;
-	}
-	if(NULL == h)
-		return FALSE;	
-	menu=h->menu;
+	struct history_info *h = user;
 	/**check for enter  */
 	if(GDK_MOTION_NOTIFY == e->type)
 		return FALSE;
@@ -1716,7 +1695,7 @@ static gboolean my_item_event (GtkWidget *w,GdkEventKey *e, gpointer user)
 		/*printf("state 0x%x\n",enter->state); */
 		/**use shift and right-click  */
 		if(GDK_SHIFT_MASK&enter->state && GDK_BUTTON3_MASK&enter->state)
-			handle_marking(h,w,GPOINTER_TO_INT(user),OPERATE_DELETE);
+			handle_marking(h,w,OPERATE_DELETE);
 	}
 	if(GDK_KEY_PRESS == e->type){
 		/*GdkEventKey *k=	(GdkEventKey *)e; */
@@ -1725,26 +1704,23 @@ static gboolean my_item_event (GtkWidget *w,GdkEventKey *e, gpointer user)
 	}
 	if(GDK_BUTTON_RELEASE==e->type){
 		GdkEventButton *b=(GdkEventButton *)e;
-		GList* element = g_list_nth(history_list, GPOINTER_TO_INT(user));
-		/*printf("type %x State 0x%x val %x %p '%s'\n",e->type, b->state,b->button,w,(gchar *)((struct history_item *(element->data))->text));  */
 		if(3 == b->button){ /**right-click  */
 			if(GDK_CONTROL_MASK&b->state){
-				handle_marking(h,w,GPOINTER_TO_INT(user),OPERATE_DELETE);
+				handle_marking(h,w,OPERATE_DELETE);
 			}else{ /**shift-right click release  */
 				 if((GDK_CONTROL_MASK|GDK_SHIFT_MASK)&b->state)
 					return FALSE;
 				/*g_print("Calling popup\n");  */
 	      h->wi.event=e;
 	      h->wi.item=w;
-				h->wi.index=GPOINTER_TO_INT(user);
 				/*g_fprintf(stderr,"Calling hist_itemRclk\n"); */
-		    history_item_right_click(h,e,GPOINTER_TO_INT(user));
+		    history_item_right_click(h,e);
 				
 			}
 			return TRUE;
 		}else if( 1 == b->button){
 		  /* Get the text from the right element and set as clipboard */
-			set_clipboard_text(h,element);
+			set_clipboard_text(h,w);
 		}	
 		fflush(NULL);
 	}
@@ -1759,20 +1735,17 @@ static gboolean my_item_event (GtkWidget *w,GdkEventKey *e, gpointer user)
 ****************************************************************************/
 static void item_selected(GtkMenuItem *menu_item, gpointer user_data)
 {
-	static struct history_info *h=NULL;
-	if(NULL ==menu_item){
-		h=(struct history_info *)user_data;
-		return;
-	}
-		
-		
-	GdkEventKey *k=(GdkEventKey *)gtk_get_current_event();
-	GList* element = g_list_nth(history_list, GPOINTER_TO_INT(user_data));
-	/*g_print ("item_selected '%s' type %x val %x\n",(gchar *)((struct history_item *(element->data))->text),k->type, k->keyval);  */
-	if((0xFF0d == k->keyval || 0xFF8d == k->keyval ) && GDK_KEY_PRESS == k->type){
-		set_clipboard_text(h,element);
-	}
-}	
+
+    struct history_info *h = user_data;
+    GdkEvent *event = gtk_get_current_event();
+
+    if (event && event->type == GDK_KEY_PRESS &&
+        (event->key.keyval == GDK_Return || event->key.keyval == GDK_KP_Enter))
+        set_clipboard_text(h, GTK_WIDGET(menu_item));
+    if (event)
+        gdk_event_free(event);
+}
+
 
 /***************************************************************************/
 /** Write the elements to the menu.
@@ -1884,12 +1857,9 @@ static gboolean show_history_menu(gpointer data)
   h.menu=hmenu=menu;
   h.clip_item=NULL;
 	h.delete_list=NULL;
-	h.persist_list=NULL;
 	h.wi.tmp1=0; /** used to tell edit what we are to edit  */
 	/*g_printf("h.menu=%p\n",menu); */
 	/*g_print("histmen %p\n",menu); */
-	my_item_event(NULL,NULL,(gpointer)&h); /**init our function  */
-	item_selected(NULL,(gpointer)&h);	/**ditto  */
 	gtk_menu_shell_set_take_focus((GtkMenuShell *)menu,TRUE); /**grab keyboard focus  */
 	/*g_signal_connect((GObject*)menu, "selection-done", (GCallback)selection_done, gtk_menu_get_attach_widget (menu));  */
 	g_signal_connect((GObject*)menu, "cancel", (GCallback)selection_done, &h); 
@@ -1974,11 +1944,13 @@ static gboolean show_history_menu(gpointer data)
 			
       /* Make new item with ellipsized text */
       menu_item = gtk_menu_item_new_with_label(string->str);
+      g_object_set_data(G_OBJECT(menu_item), "history-record", c);
+      g_object_set_data_full(G_OBJECT(menu_item), "history-text", g_strdup(hist_text), g_free);
 		
   		g_signal_connect((GObject*)menu_item,      "event",
-                       (GCallback)my_item_event, GINT_TO_POINTER(element_number));
+                       (GCallback)my_item_event, &h);
 		  g_signal_connect((GObject*)menu_item,      "activate",
-                       (GCallback)item_selected, GINT_TO_POINTER(element_number));
+                       (GCallback)item_selected, &h);
 		
       
       /* Modify menu item label properties */
