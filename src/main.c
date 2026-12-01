@@ -123,6 +123,7 @@ static int cmd_mode=CMODE_ALL; /**both clipboards  */
 #define H_MODE_LAST  4 /**just return the last updated value.  */
 #define H_MODE_IGNORE 5 /**just put it on the clipboard, do not process 
                        and do not add to hist list  */
+#define H_MODE_RESTORE 6 /* Set and remember a selection without changing history. */
 #define H_MODE_EMPTY_MASK 0x100 /**debug, see line 399  */
 #define H_MODE_CHANGED_MASK 0x200 /**debug, see line 399  */
 
@@ -364,7 +365,7 @@ gchar *update_clipboard(GtkClipboard *clip,gchar *intext,  gint mode)
 	gchar **existing, *changed=NULL;
 	gchar *processed;
 	GdkModifierType button_state;
-	if(1 == ignore_clipboard)
+	if(1 == ignore_clipboard && H_MODE_INIT != mode)
 		return NULL;
 /*	gchar *clipname; */
 	int set=1;
@@ -381,6 +382,8 @@ gchar *update_clipboard(GtkClipboard *clip,gchar *intext,  gint mode)
 	/** if(H_MODE_CHECK!=mode )	 */
    /*g_printf("HC%d-%c: in %s,ex %s\n",mode,clip==primary?'p':'c',intext,*existing); */
 	if( H_MODE_INIT == mode){
+		if (last == *existing)
+			last = NULL;
 		if(NULL != *existing)
 			g_free(*existing);
 		*existing=NULL;
@@ -397,6 +400,11 @@ gchar *update_clipboard(GtkClipboard *clip,gchar *intext,  gint mode)
 	
 	
 	
+	if (mode == H_MODE_RESTORE) {
+		last = _update_clipboard(clip, intext, existing, 1, mode);
+		return last;
+	}
+
 	if( H_MODE_CHECK==mode &&clip == primary){/*fix auto-deselect of text in applications like DevHelp and LyX*/
    	gdk_window_get_pointer(NULL, NULL, NULL, &button_state);
 		if ( button_state & (GDK_BUTTON1_MASK|GDK_SHIFT_MASK) ) /**button down, done.  */
@@ -755,152 +763,111 @@ static void edit_actions_selected(GtkButton *button, gpointer user_data)
 ****************************************************************************/
 static void edit_selected(GtkMenuItem *menu_item, gpointer user_data)
 {
-	struct history_info *h=(struct history_info*)user_data;
-	GList* element=NULL;
-	struct history_item *c=NULL;
-	gint rslt,itype,iflags;
-	if(NULL ==h)
+	struct history_info *h = user_data;
+	if (!h || ignore_clipboard ||
+	    (gtk_grab_get_current() && !(h->wi.tmp1 & EDIT_MODE_RC_EDIT_SET)))
 		return;
-	/*g_fprintf(stderr,"edit_selected call\n");  */
-  /* This helps prevent multiple instances */
-  if (!gtk_grab_get_current() ||h->wi.tmp1&EDIT_MODE_RC_EDIT_SET)  {
-	  gchar* current_clipboard_text=NULL;
-		/*g_fprintf(stderr,"current..."); */
-    /* Create clipboard buffer and set its text */
-    GtkTextBuffer* text_buffer = gtk_text_buffer_new(NULL);
-		if(h->wi.index != -1){/**use index as pointer to text  */
-			element = g_list_nth(history_list, h->wi.index);
-			if(NULL == element){
-				g_fprintf(stderr,"edit_selected: element is NULL\n");
-				return;
-			}
-			c=(struct history_item *)(element->data);
-			if(NULL == c){
-				g_fprintf(stderr,"edit_selected: element->data is NULL\n");
-				return;
-			}
-			current_clipboard_text=p_strdup(c->text);
-			/*g_fprintf(stderr,"Got Text frmo wi.index ele %p '%s'",element,c->text);   */
-			
-		}	else{
-			h->wi.tmp1=0;
-			if( NULL != h->element_text){/**this case should never happen  */
-				g_fprintf(stderr,"Oops. shouldn't be here\n");
-				current_clipboard_text=p_strdup(h->element_text);
-				
-			}else{
-				g_fprintf(stderr,"List Empty. Grab clipboard.\n");
-				current_clipboard_text = gtk_clipboard_wait_for_text(clipboard);
-			}	
-		}
-    
-    if (current_clipboard_text != NULL)   {
-		/*g_fprintf(stderr,"Got '%s' for edit text\n",current_clipboard_text);  */
-			TRACE(g_fprintf(stderr,"Got '%s'\n",current_clipboard_text));
-      gtk_text_buffer_set_text(text_buffer, current_clipboard_text, -1);
-    }	 else	 {
-			g_fprintf(stderr,"NULL text to edit. Nothing to do.\n");
-			return;
-		}
-    /*g_fprintf(stderr,"cr dialog\n");	 */
-    
+
+	GList *element = h->wi.index < 0 ? NULL : g_list_nth(history_list, h->wi.index);
+	struct history_item *item = element ? element->data : NULL;
+	guintptr target = (guintptr)item;
+	gchar *original = item ? g_strdup(item->text) : NULL;
+	if (h->wi.index >= 0 && !item)
+		return;
+
+	ignore_clipboard = 1;
+	/* Close the menu before changing the list behind its rows. */
+	if (gtk_widget_get_mapped(h->menu))
+		gtk_menu_shell_cancel(GTK_MENU_SHELL(h->menu));
+	if (!target)
+		original = gtk_clipboard_wait_for_text(clipboard);
+	if (!original)
+		goto done;
+
+	GtkTextBuffer *text_buffer = gtk_text_buffer_new(NULL);
+	gtk_text_buffer_set_text(text_buffer, original, -1);
+
     /* Create the dialog */
     GtkWidget* dialog = gtk_dialog_new_with_buttons(_("Editing Clipboard"), NULL,
                                                    (GTK_DIALOG_MODAL   +    GTK_DIALOG_NO_SEPARATOR),
                                                     GTK_STOCK_CANCEL,       GTK_RESPONSE_REJECT,
                                                     GTK_STOCK_OK,           GTK_RESPONSE_ACCEPT, NULL);
-    
+
     gtk_window_set_default_size((GtkWindow*)dialog, 450, 300);
     gtk_window_set_icon((GtkWindow*)dialog, gtk_widget_render_icon(dialog, GTK_STOCK_EDIT, -1, NULL));
-    
+
     /* Build the scrolled window with the text view */
     GtkWidget* scrolled_window = gtk_scrolled_window_new((GtkAdjustment*) gtk_adjustment_new(0, 0, 0, 0, 0, 0),
                                                          (GtkAdjustment*) gtk_adjustment_new(0, 0, 0, 0, 0, 0));
-    
+
     gtk_scrolled_window_set_policy((GtkScrolledWindow*)scrolled_window,
                                    GTK_POLICY_AUTOMATIC, GTK_POLICY_AUTOMATIC);
-    
+
     gtk_box_pack_start(GTK_BOX(GTK_DIALOG(dialog)->vbox), scrolled_window, TRUE, TRUE, 2);
     GtkWidget* text_view = gtk_text_view_new_with_buffer(text_buffer);
     gtk_text_view_set_left_margin((GtkTextView*)text_view, 2);
     gtk_text_view_set_right_margin((GtkTextView*)text_view, 2);
     gtk_container_add((GtkContainer*)scrolled_window, text_view);
-    ignore_clipboard=1;
-    /* Run the dialog */
-    gtk_widget_show_all(dialog);
-		rslt=gtk_dialog_run((GtkDialog*)dialog);
-		ignore_clipboard=0; /**so a deletion can put the next entry on the clipboard  */
-		
-    if ( GTK_RESPONSE_ACCEPT == rslt) {
-			GtkTextIter start, end;
-			guint32 slen;
-			gchar *ntext=NULL;
-      gtk_text_buffer_get_start_iter(text_buffer, &start);
-      gtk_text_buffer_get_end_iter(text_buffer, &end);
-      gchar* new_clipboard_text = gtk_text_buffer_get_text(text_buffer, &start, &end, TRUE);
-			slen=strlen(new_clipboard_text);
-			/*g_fprintf(stderr,"New Txt='%s'\n",new_clipboard_text); */
-			if(0 == slen ){ /**just delete history entry, and set next in order to clipboard  */
-				if(NULL == element){/**just clear clipboard? or FIXME: is there a way to determine the element?  */
-					/*gtk_clipboard_set_text(clipboard,"",0); */
-					gtk_clipboard_clear(clipboard);
-					goto finish;
-				}
-				g_fprintf(stderr,"Freeing %p\n",element->data); 
-				g_free(element->data);
-				if(element == history_list && NULL != element->next ){ /**set clipboard(s) to next entry  */
-					c=(struct history_item *)(element->next->data);	
-					if(NULL != c)
-						ntext=c->text;
-				}
-					
-	      history_list = g_list_delete_link(history_list, element);
-				if (get_pref_int32("save_history"))
-					save_history();
-				if(NULL != ntext)/**set clipboards to next entry FIXME: Need logic here as to which clip(s) to update.  */
-	      	update_clipboards(ntext, H_MODE_LIST);
-			}else {/**Text is not blank  */
-				g_fprintf(stderr,"Try to add '%s'\n",new_clipboard_text); 
-				if(!p_strcmp(new_clipboard_text,current_clipboard_text)) /**same text, nothing to do  */
-					goto finish; 
-				if( NULL != c){
-					itype=c->type;
-					iflags=c->flags;
-				}else {
-					itype=CLIP_TYPE_TEXT;
-					iflags=0;
-				}
-					
-				/**save changes to the history - deallocate current entry, and add new entry */
-				/**FIXME: Need to filter this through existing & valid text? */
-				if(NULL != element && NULL != element->data){
-					struct history_item *d=(struct history_item *)(element->data);
-					g_fprintf(stderr,"ele!null. Free %p '%s'\n",element,d->text); 
-					g_free(element->data);
-					history_list=g_list_delete_link(history_list, element);
-					append_item(new_clipboard_text,HIST_DEL|HIST_CHECKDUP|HIST_KEEP_FLAGS,iflags,itype);
-				}else{
-					gint flags=0;
-					g_fprintf(stderr,"ele IS null\n"); 
-					/**delete the edited entry - sets the flags for the entry. */
-					gint node=is_duplicate(current_clipboard_text, 1, &flags);
-					element=g_list_nth(history_list,node);
-					history_list=g_list_remove_link(history_list,element);
-					/**Does this cause crash since we are in the middle of a history window? 
-					Need to kill history menu too? 
-					What about setting up an indicator that on next tic, if history is not active, we update?
-					*/
-				}
-			}
-finish:			
-			if(NULL != new_clipboard_text)
-				g_free(new_clipboard_text);	
-    }
-    gtk_widget_destroy(dialog);
-    g_free(current_clipboard_text);
-  }
-	else TRACE(g_fprintf(stderr,"gtk_grab_get_current returned !0\n")); 
+	g_object_unref(text_buffer); /* The view owns the buffer while the dialog is open. */
+	gtk_widget_show_all(dialog);
 
+	gchar *edited = NULL;
+	if (gtk_dialog_run(GTK_DIALOG(dialog)) == GTK_RESPONSE_ACCEPT) {
+		GtkTextIter start, end;
+		gtk_text_buffer_get_bounds(text_buffer, &start, &end);
+		edited = gtk_text_buffer_get_text(text_buffer, &start, &end, TRUE);
+	}
+	gtk_widget_destroy(dialog);
+	if (!edited || strcmp(edited, original) == 0)
+		goto free_edit;
+
+	/* These waits can dispatch Clear or other events. Resolve the row afterward. */
+	gchar *primary_text = use_primary ? gtk_clipboard_wait_for_text(primary) : NULL;
+	gchar *clip_text = (use_copy || !target) ? gtk_clipboard_wait_for_text(clipboard) : NULL;
+	gboolean replace_clip = p_strcmp(clip_text, original) == 0;
+	gboolean replace_primary = p_strcmp(primary_text, original) == 0;
+	g_free(clip_text);
+	g_free(primary_text);
+
+	gchar *replacement = edited;
+	if (target) {
+		for (element = history_list; element; element = element->next) {
+			item = element->data;
+			if ((guintptr)item == target && strcmp(item->text, original) == 0)
+				break;
+		}
+		if (!element)
+			goto free_edit;
+
+		gint type = item->type, flags = item->flags;
+		history_list = g_list_delete_link(history_list, element);
+		g_free(item);
+		if (*edited) {
+			append_item(edited, HIST_DEL | HIST_CHECKDUP | HIST_KEEP_FLAGS, flags, type);
+		} else {
+			replacement = history_list ? ((struct history_item *)history_list->data)->text : "";
+			if (get_pref_int32("save_history"))
+				save_history();
+		}
+	} else if (replace_clip && *edited) {
+		append_item(edited, HIST_DEL | HIST_CHECKDUP | HIST_KEEP_FLAGS, 0, CLIP_TYPE_TEXT);
+	}
+
+	ignore_clipboard = 0;
+	if (replace_clip) {
+		if (!target && !use_copy)
+			gtk_clipboard_set_text(clipboard, replacement, -1);
+		else
+			update_clipboard(clipboard, replacement, H_MODE_RESTORE);
+	}
+	if (replace_primary)
+		update_clipboard(primary, replacement, H_MODE_RESTORE);
+
+free_edit:
+	g_free(edited);
+done:
+	g_free(original);
+	ignore_clipboard = 0;
 }
 
 /***************************************************************************/
@@ -1899,6 +1866,8 @@ static gboolean show_history_menu(gpointer data)
   GtkWidget *menu,       *menu_item,
             *menu_image, *item_label;
   static struct history_info h;
+	if (ignore_clipboard)
+		return FALSE;
 	h.histno=GPOINTER_TO_INT(data);/**persistent or normal history  */
 	h.change_flag=0;
 	h.element_text=NULL;
