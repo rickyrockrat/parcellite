@@ -95,6 +95,7 @@ GtkWidget *hmenu;
 /**see parcellite.h for DEBUG defines  */
 static GtkClipboard* primary;
 static GtkClipboard* clipboard;
+static gchar *primary_text, *clipboard_text;
 struct p_fifo *fifo;
 #ifdef HAVE_APPINDICATOR
 static AppIndicator *indicator=NULL;
@@ -357,8 +358,6 @@ int do_we_set_clipboard(GtkClipboard *clip,gchar *intext,gchar **processed, int 
 gchar *update_clipboard(GtkClipboard *clip,gchar *intext,  gint mode)
 {
 	/**current/last item in clipboard  */
-	static gchar *ptext=NULL;
-	static gchar *ctext=NULL;
 	static gchar *last=NULL; /**last text change, for either clipboard  */
 	int mod;
 	gchar **existing, *changed=NULL;
@@ -372,10 +371,10 @@ gchar *update_clipboard(GtkClipboard *clip,gchar *intext,  gint mode)
 		return last;
 	if(clip==primary){
 /*		clipname="PRI "; */
-		existing=&ptext;
+		existing=&primary_text;
 	}	else{
 /*		clipname="CLI "; */
-		existing=&ctext;
+		existing=&clipboard_text;
 	}
 	
 	/** if(H_MODE_CHECK!=mode )	 */
@@ -638,7 +637,10 @@ void check_clipboards(gint mode)
 			/**last is a copy, of things that may be deallocated  */
 			last=strdup(last);
 			/*g_printf("Update clipb '%s' '%s' to '%s'\n",ptext,ctext,last);  */
-			update_clipboards(last, H_MODE_LIST);
+			if (p_strcmp(primary_text, last))
+				update_clipboard(primary, last, H_MODE_LIST);
+			if (p_strcmp(clipboard_text, last))
+				update_clipboard(clipboard, last, H_MODE_LIST);
 			g_free(last);
 		}
 		  
