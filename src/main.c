@@ -95,6 +95,9 @@ GtkWidget *hmenu;
 /**see parcellite.h for DEBUG defines  */
 static GtkClipboard* primary;
 static GtkClipboard* clipboard;
+static gchar *primary_text, *clipboard_text;
+static guint clipboard_revision[2];
+static gboolean copy_pending_sync;
 struct p_fifo *fifo;
 #ifdef HAVE_APPINDICATOR
 static AppIndicator *indicator=NULL;
@@ -255,12 +258,14 @@ gchar *_update_clipboard (GtkClipboard *clip, gchar *n, gchar **old, int set, in
 		else
 			g_printf("%03x-set%d CLI to '%s'\n",mode,set,n);
 #endif
-		if( set)
+		if (set) {
+			++clipboard_revision[clip == primary];
 			gtk_clipboard_set_text(clip, n, -1);
+		}
 		if(NULL != old ){
-			if( NULL != *old)
-		  	g_free(*old);
-			*old=g_strdup(n);
+			gchar *copy = g_strdup(n);
+			g_free(*old);
+			*old=copy;
 			return *old;
 		}	
 	}else if( NULL != old){
@@ -357,9 +362,9 @@ int do_we_set_clipboard(GtkClipboard *clip,gchar *intext,gchar **processed, int 
 gchar *update_clipboard(GtkClipboard *clip,gchar *intext,  gint mode)
 {
 	/**current/last item in clipboard  */
-	static gchar *ptext=NULL;
-	static gchar *ctext=NULL;
 	static gchar *last=NULL; /**last text change, for either clipboard  */
+	guint *revision = &clipboard_revision[clip == primary];
+	guint read;
 	int mod;
 	gchar **existing, *changed=NULL;
 	gchar *processed;
@@ -372,15 +377,19 @@ gchar *update_clipboard(GtkClipboard *clip,gchar *intext,  gint mode)
 		return last;
 	if(clip==primary){
 /*		clipname="PRI "; */
-		existing=&ptext;
+		existing=&primary_text;
 	}	else{
 /*		clipname="CLI "; */
-		existing=&ctext;
+		existing=&clipboard_text;
 	}
 	
 	/** if(H_MODE_CHECK!=mode )	 */
    /*g_printf("HC%d-%c: in %s,ex %s\n",mode,clip==primary?'p':'c',intext,*existing); */
 	if( H_MODE_INIT == mode){
+		if (clip == clipboard)
+			copy_pending_sync = FALSE;
+		if (last == *existing)
+			last = NULL;
 		if(NULL != *existing)
 			g_free(*existing);
 		*existing=NULL;
@@ -421,7 +430,13 @@ gchar *update_clipboard(GtkClipboard *clip,gchar *intext,  gint mode)
 		goto done;
 	}
 	/**check for lost contents and restore if lost */
+	read = ++*revision;
 	changed=is_clipboard_empty(clip);
+	/* GTK may dispatch a newer read or write while waiting for the owner. */
+	if (read != *revision) {
+		g_free(changed);
+		goto checked;
+	}
 	if(NULL != changed){
 		if(0 == validate_utf8_text(changed,strlen(changed)))
 			goto done;
@@ -431,11 +446,13 @@ gchar *update_clipboard(GtkClipboard *clip,gchar *intext,  gint mode)
 		if(NULL != *existing && 1 == restore_empty) {
 			DTRACE(g_fprintf(stderr,"%sclp empty, ",clip==clipboard?"CLI":"PRI"));
 			/* Only recover lost contents if there isn't any other type of content in the clipboard */
-			if (!content_exists(clip)) {
+			if (content_exists(clip)) {
+				if (read == *revision && clip == clipboard)
+					copy_pending_sync = FALSE;
+			} else if (read == *revision) {
 				DTRACE(g_fprintf(stderr,"set to '%s'\n",*existing));  
 				_update_clipboard(clip, *existing,NULL,1,mode|H_MODE_EMPTY_MASK);
 	    	/*gtk_clipboard_set_text(clip, *existing, -1); */
-				last=*existing;
 			}	else
 				DTRACE(g_fprintf(stderr,"Left Null\n"));  
 			return *existing;
@@ -460,6 +477,8 @@ gchar *update_clipboard(GtkClipboard *clip,gchar *intext,  gint mode)
 				DTRACE(g_fprintf(stderr,"set=%d. c='%s' p='%s'\n",set,changed,processed));
 #endif
 			last=_update_clipboard(clip,processed,existing,set,mode|H_MODE_CHANGED_MASK);
+			if (clip == clipboard && mode == H_MODE_CHECK && synchronize)
+				copy_pending_sync = TRUE;
 		}else {/**restore clipboard - new item is binary/garbage/empty */
 			gchar *d;
 			
@@ -480,6 +499,7 @@ gchar *update_clipboard(GtkClipboard *clip,gchar *intext,  gint mode)
 		g_free(changed);
 		changed=NULL;
 	}
+checked:
 	if( H_MODE_CHECK==mode ){
 		goto done;
 	}
@@ -526,6 +546,7 @@ static void clear_all ( gpointer user_data);
 ****************************************************************************/
 void do_command(gchar *buf, gint len)
 {
+	gint stopped = cmd_mode;
 	/**clean whitepsace  */
 	gchar *p, *news=strdup(buf); 
 	p=g_strchomp(news);
@@ -574,6 +595,14 @@ void do_command(gchar *buf, gint len)
 		goto end;
 	}
 end:
+	stopped &= ~cmd_mode;
+	/* A stop command can run while an owner-change read waits in GTK. */
+	if (stopped & CMODE_PRI)
+		++clipboard_revision[TRUE];
+	if (stopped & CMODE_CLI) {
+		++clipboard_revision[FALSE];
+		copy_pending_sync = FALSE;
+	}
 	free(news);
 }
 
@@ -623,25 +652,33 @@ void check_clipboards(gint mode)
 		}
 	}
 	ptext=update_clipboard(primary, NULL, H_MODE_CHECK);
-	ctext=update_clipboard(clipboard, ptext, H_MODE_CHECK);
+	guint primary_revision = clipboard_revision[TRUE];
+	ctext=update_clipboard(clipboard, NULL, H_MODE_CHECK);
 	
 	/*g_printf("pt=%s,ct=%s\n",ptext,ctext); */
   /* Synchronization */
-  if (synchronize)  {
+  if (synchronize && primary_revision == clipboard_revision[TRUE])  {
+		/* Keep Ctrl+C's priority even if its owner-change callback ran first. */
+		last = copy_pending_sync && ctext ? ctext : update_clipboard(NULL, NULL, H_MODE_LAST);
+		copy_pending_sync = FALSE;
   
 		if(NULL==ptext && NULL ==ctext)
 			goto done;
-		last=update_clipboard(NULL, NULL, H_MODE_LAST);
 		/*g_printf("pt=%s,ct=%s, last=%s\n",ptext,ctext,last);  */
 		if( NULL != last && 0 != p_strcmp(ptext,ctext)){
 			/**last is a copy, of things that may be deallocated  */
 			last=strdup(last);
 			/*g_printf("Update clipb '%s' '%s' to '%s'\n",ptext,ctext,last);  */
-			update_clipboards(last, H_MODE_LIST);
+			if (p_strcmp(primary_text, last))
+				update_clipboard(primary, last, H_MODE_LIST);
+			if (p_strcmp(clipboard_text, last))
+				update_clipboard(clipboard, last, H_MODE_LIST);
 			g_free(last);
 		}
 		  
-	}	
+	} else if (!synchronize) {
+		copy_pending_sync = FALSE;
+	}
 done:	
 	return;
 }
@@ -691,6 +728,18 @@ gboolean check_clipboards_tic(gpointer data)
 	
 #endif
 	return TRUE;
+}
+/***************************************************************************/
+/** Check CLIPBOARD as soon as its owner changes. An owner that exits while we
+wait for its reply leaves GTK waiting about 30 s, and the timed poll waits with
+it; this handler still runs meanwhile, so new copies are recorded and a lost
+clip is restored promptly. PRIMARY stays polled: it changes with every
+selection, and only explicit copies should be recorded at once.
+****************************************************************************/
+static void owner_change(GtkClipboard *clip, GdkEventOwnerChange *event, gpointer data)
+{
+	if(CMODE_CLI & cmd_mode)
+		update_clipboard(clip, NULL, H_MODE_CHECK);
 }
 /* Called when execution action exits */
 static void action_exit(GPid pid, gint status, gpointer data)
@@ -2350,6 +2399,7 @@ static void parcellite_init()
 		}
 	}
 	
+  g_signal_connect(clipboard, "owner-change", G_CALLBACK(owner_change), NULL);
   g_timeout_add(CHECK_INTERVAL, check_clipboards_tic, NULL);  
 #ifdef HAVE_APPINDICATOR 
 	/* This closes bug 118, menu showing up at launch*/
