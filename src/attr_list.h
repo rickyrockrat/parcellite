@@ -19,7 +19,7 @@
 #define  _ATTR_LIST_H_ 1
 /**for add/find/remove from list  */
 #define OPERATE_DELETE 1 /**delete_list  */
-#define OPERATE_PERSIST 2	/**persist_list  */
+#define OPERATE_PERSIST 2
 
 PangoAttrInt *get_underline_attr(GtkLabel *label);
 gboolean is_underline(GtkLabel *label);
@@ -27,10 +27,8 @@ void set_underline(GtkLabel *label, gboolean mode);
 PangoAttrInt *get_strikethrough_attr(GtkLabel *label);
 gboolean is_strikethrough(GtkLabel *label);
 void set_strikethrough(GtkLabel *label, gboolean mode);
-GList *find_h_item(GList *list,GtkWidget *w, GList *e);
-void add_h_item(struct history_info *h, GtkWidget *w, GList* element, gint which);
-void rm_h_item(struct history_info *h, GtkWidget *w, GList* element, gint which);
+GList *history_menu_element(GtkWidget *item);
 void remove_deleted_items(struct history_info *h);
-void handle_marking(struct history_info *h, GtkWidget *w, gint index, gint which);
+void handle_marking(struct history_info *h, GtkWidget *w, gint which);
 #endif
 

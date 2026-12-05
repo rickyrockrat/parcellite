@@ -455,6 +455,7 @@ void truncate_history()
 				last=last->prev;
 	      if(!p || !(c->flags&CLIP_TYPE_PERSISTENT)){
 					history_list=g_list_remove(history_list,c);
+					g_free(c);
 					--ll;
 				}
 	    }	
@@ -494,7 +495,7 @@ void clear_history( void )
 {
 	g_mutex_lock(&hist_lock);
 	if( !get_pref_int32("persistent_history")){
-		g_list_free(history_list);
+		g_list_free_full(history_list, g_free);
 		history_list = NULL;
 	}	else{ /**save any persistent items  */
 		GList *element, *successor;
@@ -502,8 +503,10 @@ void clear_history( void )
 		  struct history_item *c;
 			c=(struct history_item *)element->data;
 			successor=element->next;
-			if(!(c->flags & CLIP_TYPE_PERSISTENT))
-				history_list=g_list_remove(history_list,c);
+			if(!(c->flags & CLIP_TYPE_PERSISTENT)){
+				history_list=g_list_delete_link(history_list,element);
+				g_free(c);
+			}
 		}		
 	}
 	g_mutex_unlock(&hist_lock);
