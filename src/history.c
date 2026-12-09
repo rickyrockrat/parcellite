@@ -17,6 +17,7 @@
  */
 
 #include "parcellite.h"
+#include <sys/stat.h>
 
 
 /**This is now a gslist of   */
@@ -169,7 +170,6 @@ Current scheme is to have the total zize of element followed by the type, then t
 ****************************************************************************/
 void read_history ()
 {
-	size_t x;
 	int is_locked=0;
   /* Build file path */
   gchar* history_path = g_build_filename(g_get_user_data_dir(),HISTORY_FILE0,NULL); 
@@ -181,7 +181,9 @@ void read_history ()
   /* Check that it opened and begin read */
   if (history_file)  {
     /* Read the magic*/
-    guint32 size=1, end;
+    guint32 size;
+		struct stat info;
+		guint64 remaining;
 		if (fread(magic,HISTORY_MAGIC_SIZE , 1, history_file) != 1){
 			g_fprintf(stderr,"No magic! Assume no history.\n");
 			goto done;
@@ -195,36 +197,40 @@ void read_history ()
 			return;
 		}
 		if(dbg) g_printf("History Magic OK. Reading\n");
+		if (fstat(fileno(history_file), &info) != 0 || info.st_size < HISTORY_MAGIC_SIZE)
+			goto done;
+		remaining = info.st_size - HISTORY_MAGIC_SIZE;
     /* Continue reading until size is 0 */
 		g_mutex_lock(&hist_lock);
 		is_locked=1;
-    while (size)   {
+    while (remaining >= sizeof(size) &&
+           fread(&size, sizeof(size), 1, history_file) == 1 && size != 0) {
+			struct history_item header;
 			struct history_item *c;
-			if (fread(&size, 4, 1, history_file) != 1)
-       size = 0;
-			if(0 == size)
+			gsize len;
+
+			if (size > remaining || size <= sizeof(header) + sizeof(size) ||
+			    fread(&header, sizeof(header), 1, history_file) != 1)
 				break;
-      /* Malloc according to the size of the item */
-      c = (struct history_item *)g_malloc0(size+ 1);
-			end=size-(sizeof(struct history_item)+4);
-      
-      if (fread(c, sizeof(struct history_item), 1, history_file) !=1)
-      	g_fprintf(stderr,"history_read: Invalid type!");
-			if(c->len != end)
-				g_fprintf(stderr,"len check: invalid: ex %d got %d\n",end,c->len);
-			/* Read item and add ending character */
-			if ((x =fread(&c->text,end,1,history_file)) != 1){
-				c->text[end] = 0;
-				g_fprintf(stderr,"history_read: Invalid text, code %ld!\n'%s'\n",(unsigned long)x,c->text);
-			}	else {
-				c->text[end] = 0;
-				c->len=validate_utf8_text(c->text,c->len);
-				if(dbg) g_fprintf(stderr,"len %d type %d '%s'\n",c->len,c->type,c->text); 
-				if(0 != c->len) /* Prepend item and read next size */
-	      	history_list = g_list_prepend(history_list, c);
-				else g_free(c);
+			len = size - sizeof(header) - sizeof(size);
+			if (header.len != len || len > G_MAXLONG)
+				break;
+
+			c = g_try_malloc(size);
+			if (!c)
+				break;
+			*c = header;
+			if (fread(c->text, 1, len, history_file) != len) {
+				g_free(c);
+				break;
 			}
-      
+			remaining -= size;
+			c->len = validate_utf8_text(c->text, len);
+			if (dbg) g_fprintf(stderr,"len %d type %d '%s'\n",c->len,c->type,c->text);
+			if (c->len != 0)
+				history_list = g_list_prepend(history_list, c);
+			else
+				g_free(c);
     }
 done:
 		g_free(magic);
