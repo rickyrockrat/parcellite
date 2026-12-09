@@ -123,6 +123,7 @@ static int cmd_mode=CMODE_ALL; /**both clipboards  */
 #define H_MODE_LAST  4 /**just return the last updated value.  */
 #define H_MODE_IGNORE 5 /**just put it on the clipboard, do not process 
                        and do not add to hist list  */
+#define H_MODE_STARTUP 7 /* Restore saved text without adding or synchronizing it. */
 #define H_MODE_EMPTY_MASK 0x100 /**debug, see line 399  */
 #define H_MODE_CHANGED_MASK 0x200 /**debug, see line 399  */
 
@@ -397,6 +398,9 @@ gchar *update_clipboard(GtkClipboard *clip,gchar *intext,  gint mode)
 	
 	
 	
+	if (mode == H_MODE_STARTUP)
+		return _update_clipboard(clip, intext, existing, 1, mode);
+
 	if( H_MODE_CHECK==mode &&clip == primary){/*fix auto-deselect of text in applications like DevHelp and LyX*/
    	gdk_window_get_pointer(NULL, NULL, NULL, &button_state);
 		if ( button_state & (GDK_BUTTON1_MASK|GDK_SHIFT_MASK) ) /**button down, done.  */
@@ -475,7 +479,7 @@ gchar *update_clipboard(GtkClipboard *clip,gchar *intext,  gint mode)
 			}
 				
 		}
-		if(NULL != last)
+		if (last && !(mode == H_MODE_CHECK && intext && !p_strcmp(last, intext)))
 			append_item(last,current_on_top?HIST_DEL|HIST_CHECKDUP|HIST_KEEP_FLAGS:0,0,CLIP_TYPE_TEXT);
 		g_free(changed);
 		changed=NULL;
@@ -584,6 +588,7 @@ end:
 ****************************************************************************/
 void check_clipboards(gint mode)
 {
+	static gboolean first_check = TRUE;
 	gchar *ptext, *ctext, *last;
 	int n=0;
 	
@@ -622,8 +627,13 @@ void check_clipboards(gint mode)
 				break;
 		}
 	}
-	ptext=update_clipboard(primary, NULL, H_MODE_CHECK);
-	ctext=update_clipboard(clipboard, ptext, H_MODE_CHECK);
+	/* Both startup reads compare against the same saved history entry. */
+	gchar *saved = first_check && history_list ?
+		g_strdup(((struct history_item *)history_list->data)->text) : NULL;
+	first_check = FALSE;
+	ptext=update_clipboard(primary, saved, H_MODE_CHECK);
+	ctext=update_clipboard(clipboard, saved, H_MODE_CHECK);
+	g_free(saved);
 	
 	/*g_printf("pt=%s,ct=%s\n",ptext,ctext); */
   /* Synchronization */
@@ -2335,18 +2345,15 @@ static void parcellite_init()
   show_icon=!get_pref_int32("no_icon");
   /* Read history */
   if (get_pref_int32("save_history")){
-		gchar *x;
 		/*g_printf("Calling read_hist\n"); */
 		read_history();
 		if(NULL != history_list){
 			struct history_item *c;
 			c=(struct history_item *)(history_list->data);	
-			if(NULL == (x=is_clipboard_empty(primary)))
-				update_clipboard(primary,c->text,H_MODE_LIST);
-			else g_free (x);
-			if(NULL == (x=is_clipboard_empty(clipboard)))
-				update_clipboard(clipboard,c->text,H_MODE_LIST);
-			else g_free(x);
+			if(use_primary && !content_exists(primary))
+				update_clipboard(primary,c->text,H_MODE_STARTUP);
+			if(use_copy && !content_exists(clipboard))
+				update_clipboard(clipboard,c->text,H_MODE_STARTUP);
 		}
 	}
 	
