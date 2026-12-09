@@ -95,6 +95,7 @@ GtkWidget *hmenu;
 /**see parcellite.h for DEBUG defines  */
 static GtkClipboard* primary;
 static GtkClipboard* clipboard;
+static gchar *primary_text, *clipboard_text;
 struct p_fifo *fifo;
 #ifdef HAVE_APPINDICATOR
 static AppIndicator *indicator=NULL;
@@ -258,9 +259,9 @@ gchar *_update_clipboard (GtkClipboard *clip, gchar *n, gchar **old, int set, in
 		if( set)
 			gtk_clipboard_set_text(clip, n, -1);
 		if(NULL != old ){
-			if( NULL != *old)
-		  	g_free(*old);
-			*old=g_strdup(n);
+			gchar *copy = g_strdup(n);
+			g_free(*old);
+			*old=copy;
 			return *old;
 		}	
 	}else if( NULL != old){
@@ -357,8 +358,6 @@ int do_we_set_clipboard(GtkClipboard *clip,gchar *intext,gchar **processed, int 
 gchar *update_clipboard(GtkClipboard *clip,gchar *intext,  gint mode)
 {
 	/**current/last item in clipboard  */
-	static gchar *ptext=NULL;
-	static gchar *ctext=NULL;
 	static gchar *last=NULL; /**last text change, for either clipboard  */
 	int mod;
 	gchar **existing, *changed=NULL;
@@ -372,10 +371,10 @@ gchar *update_clipboard(GtkClipboard *clip,gchar *intext,  gint mode)
 		return last;
 	if(clip==primary){
 /*		clipname="PRI "; */
-		existing=&ptext;
+		existing=&primary_text;
 	}	else{
 /*		clipname="CLI "; */
-		existing=&ctext;
+		existing=&clipboard_text;
 	}
 	
 	/** if(H_MODE_CHECK!=mode )	 */
@@ -412,10 +411,11 @@ gchar *update_clipboard(GtkClipboard *clip,gchar *intext,  gint mode)
 		/*gtk_clipboard_set_text(clip, intext, -1); */
 		return intext;
 	}
-	if(H_MODE_LIST == mode && 0 != p_strcmp(intext,*existing)){ /**just set clipboard contents. Already in list  */
+	if(H_MODE_LIST == mode){ /**explicit selection must reclaim the clipboard */
+		gboolean different = 0 != p_strcmp(intext,*existing);
 		DTRACE(g_fprintf(stderr,"%sInList '%s' ex '%s'\n",clip==clipboard?"CLI":"PRI",intext,*existing)); 
 		last=_update_clipboard(clip,intext,existing,1,mode);
-		if( NULL != last){/**maintain persistence, if set  */
+		if( different && NULL != last){/**maintain persistence, if set  */
 			append_item(last,current_on_top?HIST_DEL|HIST_CHECKDUP|HIST_KEEP_FLAGS:0,0,CLIP_TYPE_TEXT);
 		}
 		goto done;
@@ -637,7 +637,10 @@ void check_clipboards(gint mode)
 			/**last is a copy, of things that may be deallocated  */
 			last=strdup(last);
 			/*g_printf("Update clipb '%s' '%s' to '%s'\n",ptext,ctext,last);  */
-			update_clipboards(last, H_MODE_LIST);
+			if (p_strcmp(primary_text, last))
+				update_clipboard(primary, last, H_MODE_LIST);
+			if (p_strcmp(clipboard_text, last))
+				update_clipboard(clipboard, last, H_MODE_LIST);
 			g_free(last);
 		}
 		  
